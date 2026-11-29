@@ -24,6 +24,10 @@ elif [[ -n "$hver" ]]; then
 fi
 
 files=() names=() unindexed=()
+declare -A installed=()
+while read -r name ver; do
+    [[ -n "$name" ]] && installed["$name"]="$ver"
+done < <(pacman -Q 2>/dev/null)
 for f in "$dir"/*.pkg.tar.zst; do
     [[ -f "$f" ]] || continue
     # Installed by file name rather than from the repo, so these stay whether
@@ -42,7 +46,7 @@ for f in "$dir"/*.pkg.tar.zst; do
             continue ;;
     esac
     read -r name ver < <(pacman -Qp "$f" 2>/dev/null) || continue
-    [[ "$(pacman -Q "$name" 2>/dev/null)" == "$name $ver" ]] || continue
+    [[ -n "$name" && -n "${installed[$name]+set}" && "${installed[$name]}" == "$ver" ]] || continue
     files+=("$f")
     names+=("$name")
 done
