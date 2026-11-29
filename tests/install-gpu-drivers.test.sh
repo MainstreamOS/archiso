@@ -289,8 +289,15 @@ pacman() {
     shift
     for p in "$@"; do [[ "$p" == -* ]] || pkgs+=("$p"); done
     case "$op" in
-        -Q|-Qq) has_pkg "${pkgs[0]}" && echo "${pkgs[0]}" ;;
-        -Si) [[ " $REPO " == *" ${pkgs[0]} "* ]] ;;
+        -Q|-Qq)
+            if (( ${#pkgs[@]} == 0 )); then printf '%s\n' $INSTALLED; return 0; fi
+            has_pkg "${pkgs[0]}" && echo "${pkgs[0]}" ;;
+        -Si)
+            t=0
+            for p in "${pkgs[@]}"; do
+                if [[ " $REPO " == *" $p "* ]]; then printf 'Name            : %s\n' "$p"; else t=1; fi
+            done
+            return "$t" ;;
         -Sw) echo "$op ${pkgs[*]}" >> "$TMP/e2e-pac.log"
              for p in "${pkgs[@]}"; do [[ " $REPO " == *" $p "* ]] || return 1; done ;;
         -Rdd|-Rns|-R)
