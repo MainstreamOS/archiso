@@ -688,11 +688,10 @@ _limine_drop_entry() {
 source /usr/local/lib/mainstream-install-choices.sh
 read -ra CHOSEN_KERNELS <<< "$(chosen_kernels)"
 # The chosen kernel that starts by default: the first in order of preference
-# that is installed and has the NVIDIA driver another kernel has. By exact name:
-# pacman -Qq also answers for a package that only provides it.
+# that is installed and has the NVIDIA driver another kernel has.
 CHOSEN_KERNEL=""
 for _k in "${CHOSEN_KERNELS[@]}"; do
-    [[ "$(pacman -Qq "$_k" 2>/dev/null)" == "$_k" ]] || continue
+    pkg_installed "$_k" || continue
     gpu_kernel_nvidia_ready "$_k" || continue
     CHOSEN_KERNEL="$_k"
     break
@@ -703,9 +702,9 @@ done
 if [[ -n "$CHOSEN_KERNEL" ]]; then
     for _k in "${INSTALLER_KERNELS[@]}"; do
         [[ " ${CHOSEN_KERNELS[*]} " == *" $_k "* ]] && continue
-        [[ "$(pacman -Qq "$_k" 2>/dev/null)" == "$_k" ]] || continue
+        pkg_installed "$_k" || continue
         _kernel_pkgs=("$_k")
-        [[ "$(pacman -Qq "$_k-headers" 2>/dev/null)" == "$_k-headers" ]] && _kernel_pkgs+=("$_k-headers")
+        pkg_installed "$_k-headers" && _kernel_pkgs+=("$_k-headers")
         if pacman -R --noconfirm "${_kernel_pkgs[@]}"; then
             info "$_k was not chosen and is removed."
         else
@@ -890,7 +889,7 @@ fi
 # install-limine named its placeholder entry after the image's kernel, which this
 # step or the GPU step can remove, and limine-mkinitcpio only rewrites installed ones.
 for _k in "${INSTALLER_KERNELS[@]}"; do
-    [[ "$(pacman -Qq "$_k" 2>/dev/null)" == "$_k" ]] && continue
+    pkg_installed "$_k" && continue
     _limine_drop_entry "$_k" "$BOOT_PATH/limine.conf" \
         && info "Removed the boot menu's placeholder entry for $_k."
 done

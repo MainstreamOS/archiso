@@ -33,6 +33,10 @@ is_mainstream_kernel() {
     return 1
 }
 
+# pkg_installed NAME: installed under that very name. pacman -Qq also answers for
+# a package that only provides it.
+pkg_installed() { [[ "$(pacman -Qq "$1" 2>/dev/null)" == "$1" ]]; }
+
 # install_choice KEY DEFAULT ALLOWED...: the stored value when it is one of
 # ALLOWED, otherwise DEFAULT. Parsed rather than sourced: the file names packages.
 install_choice() {
