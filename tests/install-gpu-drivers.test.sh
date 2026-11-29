@@ -456,5 +456,46 @@ mkdir -p "$TMP/fetch-root/usr/local/share/pkgs"
 : > "$TMP/fetch-root/usr/local/share/pkgs/nvidia-580xx-dkms-580.196.07-1-x86_64.pkg.tar.zst"
 chk fetch-staged "$(fetch "$GTX1060" --nvidia)" "nothing to fetch.;"
 
+# ---- 15. gpu-drivers never puts the anti-cheat kernel in the driver transaction:
+# it takes no headers or DKMS build, and its own modules come signed from its package
+eval "$(awk '/^driver_kernel\(\) \{/,/^\}/' "$AIROOTFS/usr/local/bin/gpu-drivers")"
+KT="$TMP/dk-modules"
+_gpu_module_dirs() { printf '%s\n' "$KT"/*/; }
+_gpu_release_pkgbase() { cat "$KT/$1/pkgbase" 2>/dev/null || true; }
+# INSTALLED lists the packages installed, REPO what the repositories offer.
+pacman() {
+    case "$1" in
+        -Qq) [[ " $INSTALLED " == *" $3 "* ]] ;;
+        -Si) [[ " $REPO " == *" $3 "* ]] ;;
+        *) return 1 ;;
+    esac
+}
+REPO="linux linux-headers mainstream mainstream-headers mainstream-performance mainstream-performance-headers mainstream-performance-eac mainstream-performance-eac-headers linux-mainstream-performance-eac"
+dk() {  # dk <target release> <release:package>...; prints the kernel packages and the headers
+    local t="$1" kr; shift
+    rm -rf "$KT"; mkdir -p "$KT"
+    INSTALLED=""
+    for kr in "$@"; do
+        mkdir -p "$KT/${kr%%:*}"; : > "$KT/${kr%%:*}/vmlinuz"; echo "${kr#*:}" > "$KT/${kr%%:*}/pkgbase"
+        INSTALLED+=" ${kr#*:} ${kr#*:}-headers"
+    done
+    TARGET="$t"; gpu_target_kernel() { echo "$TARGET"; }
+    driver_kernel
+    echo "${kernel_pkgs[*]}|$kernel_headers"
+}
+E=7.3.6-1-mainstream-performance-eac; L=7.3.9-arch1-1; P=7.3.6-1-mainstream-performance; M=7.3.6-arch1-1-mainstream
+chk dk-eac-running-stock "$(dk $E $L:linux $E:mainstream-performance-eac)" "linux linux-headers|linux-headers"
+chk dk-eac-running-other "$(dk $E $P:mainstream-performance $E:mainstream-performance-eac)" \
+    "mainstream-performance mainstream-performance-headers|mainstream-performance-headers"
+chk dk-eac-prefers-stock "$(dk $E $L:linux $M:mainstream $E:mainstream-performance-eac)" "linux linux-headers|linux-headers"
+chk dk-eac-old-name "$(dk $E $M:mainstream $E:linux-mainstream-performance-eac)" "mainstream mainstream-headers|mainstream-headers"
+# Alone, nothing rides along and the legacy branch asks for no headers at all.
+chk dk-eac-alone "$(dk $E $E:mainstream-performance-eac)" "|"
+chk dk-legacy-no-empty-headers "$(grep -c '\[\[ -z "\$kernel_headers" || ' "$AIROOTFS/usr/local/bin/gpu-drivers")" 1
+# Any other kernel is the target as before.
+chk dk-perf "$(dk $P $L:linux $P:mainstream-performance $E:mainstream-performance-eac)" \
+    "mainstream-performance mainstream-performance-headers|mainstream-performance-headers"
+chk dk-no-tree "$(dk '' )" "|linux-headers"
+
 [[ $FAILS -eq 0 ]] && echo "repair: all $N assertions PASS" || echo "repair: $FAILS of $N FAILED"
 exit $FAILS
