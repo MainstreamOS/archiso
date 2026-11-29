@@ -167,7 +167,7 @@ chk profile-t2-entry-kernel "$(grep -c '^linux .*/vmlinuz-mainstream$' "$SRC/efi
 chk profile-t2-opts-once "$(grep -rl 'intel_iommu=on' "$SRC/efiboot" "$SRC/syslinux" "$SRC/profiledef.sh" | wc -l)" "1"
 
 eval "$(awk "/^_MACBOOK_TEST_FIRMWARE_REPO='\$/,/^'\$/" "$BUILD")"
-for f in _overlay_stash _overlay_creates apply_test_firmware_overlay apply_profile_overlay restore_profile_overlay; do
+for f in _overlay_stash apply_test_firmware_overlay apply_profile_overlay restore_profile_overlay; do
     eval "$(awk "/^$f\\(\\) \\{/,/^\\}/" "$BUILD")"
 done
 info() { :; }; die() { echo "DIED: $*"; exit 1; }

@@ -252,13 +252,6 @@ _overlay_stash() {
     printf '%s\n' "$@" >> "$_OVERLAY_BAK_DIR/.files"
 }
 
-# A file the overlay brings into existence has nothing to restore from, so it
-# is recorded separately and deleted instead. A preset left behind would have
-# the next standard build make an initramfs for a kernel it does not install.
-_overlay_creates() {
-    printf '%s\n' "$@" >> "$_OVERLAY_BAK_DIR/.created"
-}
-
 # ── T2 test firmware overlay ────────────────────────────────────────────────
 # Apple's Wi-Fi and Bluetooth firmware is deliberately NOT in the image.
 # Putting it there would mean shipping Apple's firmware ourselves; the install
@@ -302,11 +295,11 @@ apply_test_firmware_overlay() {
 }
 
 apply_profile_overlay() {
-    [[ "${NVIDIA_PROFILE:-false}" == true || "${MACBOOK_TEST_FIRMWARE:-false}" == true ]] || return 0
+    [[ "${NVIDIA_PROFILE:-false}" == true || "$MACBOOK_TEST_FIRMWARE" == true ]] || return 0
     mkdir "$_OVERLAY_BAK_PATH" \
         || die "Could not create the overlay backup at $_OVERLAY_BAK_PATH; the profile is left as it was."
     _OVERLAY_BAK_DIR="$_OVERLAY_BAK_PATH"
-    if [[ "${MACBOOK_TEST_FIRMWARE:-false}" == true ]]; then
+    if [[ "$MACBOOK_TEST_FIRMWARE" == true ]]; then
         apply_test_firmware_overlay
         return 0
     fi
@@ -344,12 +337,6 @@ restore_profile_overlay() {
             [[ -n "$rel" ]] || continue
             cp -a "$_OVERLAY_BAK_DIR/${rel//\//__}" "${PROFILE_DIR}/${rel}" || rc=1
         done < "$_OVERLAY_BAK_DIR/.files"
-    fi
-    if [[ -r "$_OVERLAY_BAK_DIR/.created" ]]; then
-        while read -r rel; do
-            [[ -n "$rel" ]] || continue
-            rm -f -- "${PROFILE_DIR}/${rel}" || rc=1
-        done < "$_OVERLAY_BAK_DIR/.created"
     fi
     if (( rc == 0 )); then
         rm -rf -- "$_OVERLAY_BAK_DIR"
@@ -439,7 +426,7 @@ mainstream_unneeded_pkgs() {
     for n in "${METAPKGS[@]}" "${LOCAL_BUILT_PKGS[@]}"; do
         for f in "$PKG_OUTPUT_DIR/$n"-*.pkg.tar.zst; do
             [[ -f "$f" && "$(pacman -Qpq "$f" 2>/dev/null)" == "$n" ]] || continue
-            mapfile -t -O "${#seeds[@]}" seeds < <(bsdtar -xOf "$f" .PKGINFO 2>/dev/null \
+            mapfile -t -O "${#seeds[@]}" seeds < <(bsdtar -qxOf "$f" .PKGINFO 2>/dev/null \
                 | sed -n 's/^depend = \([^<>=]*\).*/\1/p')
         done
     done
@@ -1323,7 +1310,7 @@ if [[ "$CLEAN_BUILD" == true ]]; then
         if [[ "${NVIDIA_PROFILE:-false}" == true ]]; then
             info "Removing previous legacy-NVIDIA output from $OUT_DIR ..."
             find "$OUT_DIR" -maxdepth 1 -name '*legacy-nvidia*' -delete 2>/dev/null || true
-        elif [[ "${MACBOOK_TEST_FIRMWARE:-false}" == true ]]; then
+        elif [[ "$MACBOOK_TEST_FIRMWARE" == true ]]; then
             info "Removing previous T2 test firmware output from $OUT_DIR ..."
             find "$OUT_DIR" -maxdepth 1 -name '*macbook-testfw*' -delete 2>/dev/null || true
         else
@@ -2465,28 +2452,40 @@ dep_version_ok() {
 # the image has shipped. Runs whether or not this invocation rebuilt packages,
 # since what matters is the repo about to be baked in.
 verify_bundled_deps() {
-    local pkgdir="$PKG_OUTPUT_DIR" f name ver dep bare op want m repo p v ok note
-    local -a missing=()
+    local pkgdir="$PKG_OUTPUT_DIR" f name ver deps line dep bare op want m repo p v ok note i
+    local -a missing=() pkg_names=() pkg_deps=() provs=()
     # have_ver lists the versions on offer for a name, the package's own and
     # those of versioned provides; have_exact holds each provides entry whole.
     local -A provided=() have_ver=() have_exact=()
     [[ -d "$pkgdir" ]] || return 0
 
+    # Each package's .PKGINFO is read once; its dependencies wait for the second loop, which needs
+    # everything the repo provides.
     while IFS= read -r f; do
         [[ -n "$f" ]] || continue
-        read -r name ver < <(pacman -Qp "$f" 2>/dev/null) || continue
-        [[ -n "$name" ]] || continue
+        name="" ver="" deps="" provs=()
+        while IFS= read -r line; do
+            case "$line" in
+                "pkgname = "*) name="${line#pkgname = }" ;;
+                "pkgver = "*) ver="${line#pkgver = }" ;;
+                "provides = "*) provs+=("${line#provides = }") ;;
+                "depend = "*) deps+="${line#depend = }"$'\n' ;;
+            esac
+        done < <(bsdtar -qxOf "$f" .PKGINFO 2>/dev/null)
+        [[ -n "$name" && -n "$ver" ]] || continue
+        pkg_names+=("$name")
+        pkg_deps+=("$deps")
         provided["$name"]=1
         have_ver["$name"]+="$ver "
         # A dependency can also be met by a provides, so those count as present.
-        while IFS= read -r p; do
+        for p in "${provs[@]}"; do
             [[ -n "$p" ]] || continue
             provided["${p%%[<>=]*}"]=1
             have_exact["$p"]=1
             if [[ "$p" == *=* ]]; then
                 have_ver["${p%%=*}"]+="${p#*=} "
             fi
-        done < <(bsdtar -xOf "$f" .PKGINFO 2>/dev/null | sed -n 's/^provides = //p')
+        done
     done < <(find "$pkgdir" -maxdepth 1 -name '*.pkg.tar.zst' ! -name '*-debug-*' 2>/dev/null)
 
     if ((${#provided[@]} == 0)); then
@@ -2498,9 +2497,8 @@ verify_bundled_deps() {
     # local-build list and omits packages the repo still carries (mainstream-obs
     # among them — the very one whose missing dependency prompted this check).
     local -A arch_repo_of=()
-    while IFS= read -r f; do
-        [[ -n "$f" ]] || continue
-        m=$(pacman -Qpq "$f" 2>/dev/null) || continue
+    for i in "${!pkg_names[@]}"; do
+        m="${pkg_names[i]}"
         while IFS= read -r dep; do
             bare=${dep%%[<>=]*}
             [[ -n "$bare" ]] || continue
@@ -2555,8 +2553,8 @@ verify_bundled_deps() {
                 note=" (bundled at ${have_ver[$bare]% }, which does not satisfy it)"
             fi
             missing+=("$m needs $dep$note")
-        done < <(bsdtar -xOf "$f" .PKGINFO 2>/dev/null | sed -n 's/^depend = //p')
-    done < <(find "$pkgdir" -maxdepth 1 -name '*.pkg.tar.zst' ! -name '*-debug-*' 2>/dev/null)
+        done <<<"${pkg_deps[i]}"
+    done
 
     if ((${#missing[@]})); then
         warn "The bundled repo cannot satisfy its own packages:"
@@ -2928,7 +2926,7 @@ if [[ -n "${DOTS_TAG:-}" ]]; then
     [[ "${NVIDIA_PROFILE:-false}" == true ]] && _REL_BASE="mainstream-legacy-nvidia"
     # A tagged build carrying the firmware is still a test artifact, and this is
     # the name a release would otherwise be published under.
-    [[ "${MACBOOK_TEST_FIRMWARE:-false}" == true ]] \
+    [[ "$MACBOOK_TEST_FIRMWARE" == true ]] \
         && _REL_BASE="mainstream-macbook-testfw"
     _NEW_ISO_PATH="$(dirname "${ISO_PATH}")/${_REL_BASE}-${DOTS_TAG}.iso"
     if [[ "${_NEW_ISO_PATH}" != "${ISO_PATH}" ]]; then
