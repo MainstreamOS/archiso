@@ -14,7 +14,7 @@ MAINSTREAM_KERNEL_PACKAGES=("$MAINSTREAM_PERFORMANCE_KERNEL" "$MAINSTREAM_DEFAUL
 INSTALLER_KERNELS=("$MAINSTREAM_PERFORMANCE_KERNEL" "$MAINSTREAM_DEFAULT_KERNEL" linux)
 
 # mainstream_kernel_name NAME: the package name of a kernel, also when it is named
-# with the linux- prefix a choices file or an older image may still use.
+# with the linux- prefix an older image's kernel still records as its pkgbase.
 mainstream_kernel_name() {
     case "$1" in
         linux-mainstream|linux-mainstream-performance|linux-mainstream-performance-eac)
@@ -81,7 +81,6 @@ install_choice_list() {
     line=" $(sed -n "s/^${key}=//p" "$MAINSTREAM_CHOICES_FILE" | tail -n1) "
     for allowed in "$@"; do
         for word in $line; do
-            [[ "$key" == KERNELS ]] && word="$(mainstream_kernel_name "$word")"
             [[ "$word" == "$allowed" ]] && { out+=("$allowed"); break; }
         done
     done
