@@ -246,8 +246,15 @@ info "Dotfiles deployed."
 # (the helper script and polkit policy/rules are baked into the ISO)
 if [[ ! -f "/etc/systemd/logind.conf.d/10-power-key.conf" ]]; then
     info "Creating default power-key logind config..."
-    mkdir -p /etc/systemd/logind.conf.d
-    printf '[Login]\nHandlePowerKey=suspend\n' > /etc/systemd/logind.conf.d/10-power-key.conf
+    # shellcheck source=/dev/null
+    ( source /usr/local/lib/gpu-config.sh && GPU_SUDO='' && { gpu_detect >/dev/null 2>&1 || true; } \
+        && gpu_write_power_key_default ) || true
+    # A library from before the RX 9000 default still gets the old one; the first update moves it.
+    if [[ ! -f "/etc/systemd/logind.conf.d/10-power-key.conf" ]]; then
+        warn "Could not pick the power button default for this GPU; using suspend."
+        mkdir -p /etc/systemd/logind.conf.d
+        printf '[Login]\nHandlePowerKey=suspend\n' > /etc/systemd/logind.conf.d/10-power-key.conf
+    fi
 fi
 
 # ---------------------------------------------------------------------------
